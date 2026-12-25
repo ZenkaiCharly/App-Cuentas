@@ -8,6 +8,11 @@ const crc = (n: number) => `₡${n.toLocaleString('es-CR', { maximumFractionDigi
 const parse = (s: string) => parseFloat(s.replace(',', '.')) || 0
 const out = (n: number) => (Number.isFinite(n) && n > 0 ? String(Math.round(n * 100) / 100) : '')
 
+const CACHE = 'fx:rates'
+function readCache(): { rates: Rates; at: number } | null {
+  try { return JSON.parse(localStorage.getItem(CACHE) ?? 'null') } catch { return null }
+}
+
 async function load(): Promise<Rates> {
   // Hacienda da compra/venta sólo del dólar; open.er-api da un valor medio (CRC→X) de todas las demás.
   const [h, e] = await Promise.all([
@@ -21,14 +26,22 @@ async function load(): Promise<Rates> {
 const input = 'min-h-12 w-full rounded-lg border border-slate-300 bg-transparent px-3 text-lg dark:border-slate-600'
 
 export default function ExchangeRate() {
-  const [rates, setRates] = useState<Rates | null>(null)
+  const [cached] = useState(readCache)
+  const [rates, setRates] = useState<Rates | null>(cached?.rates ?? null)
   const [error, setError] = useState(false)
   const [code, setCode] = useState(() => localStorage.getItem('fx:currency') ?? 'USD')
   const [mode, setMode] = useState<Mode>('venta')
   // Se guarda sólo lo que el usuario escribió y en qué campo; el otro se calcula.
   const [edit, setEdit] = useState<{ side: 'fx' | 'crc'; text: string }>({ side: 'fx', text: '' })
 
-  useEffect(() => { load().then(setRates).catch(() => setError(true)) }, [])
+  useEffect(() => {
+    load().then((r) => {
+      // Si Hacienda falló pero hay compra/venta guardada, no la pierdas.
+      const fresh = { ...r, usd: r.usd ?? cached?.rates.usd }
+      setRates(fresh)
+      localStorage.setItem(CACHE, JSON.stringify({ rates: fresh, at: Date.now() }))
+    }).catch(() => setError(true))
+  }, [cached])
 
   const choose = (c: string) => { setCode(c); localStorage.setItem('fx:currency', c) }
   const options = rates ? Object.keys(rates.mid).filter((c) => c !== 'CRC').sort((a, b) => names.of(a)!.localeCompare(names.of(b)!, 'es')) : []
@@ -58,7 +71,10 @@ export default function ExchangeRate() {
         </select>
       </div>
 
-      {error && <p className="text-sm text-rose-600">No se pudo cargar (¿sin internet?).</p>}
+      {error && !rates && <p className="text-sm text-rose-600">No se pudo cargar (¿sin internet?).</p>}
+      {error && rates && cached && (
+        <p className="text-sm text-amber-600">Sin conexión: último valor guardado el {new Date(cached.at).toLocaleString('es-CR', { dateStyle: 'medium', timeStyle: 'short' })}.</p>
+      )}
       {!rates && !error && <p className="text-sm text-slate-500">Cargando…</p>}
 
       {bank && (
