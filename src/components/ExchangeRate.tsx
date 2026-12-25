@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react'
 
 type Rates = { usd?: { compra: number; venta: number; fecha: string }; mid: Record<string, number> }
+type Mode = 'venta' | 'compra'
 
 const names = new Intl.DisplayNames('es', { type: 'currency' })
 const crc = (n: number) => `₡${n.toLocaleString('es-CR', { maximumFractionDigits: 2 })}`
+const parse = (s: string) => parseFloat(s.replace(',', '.')) || 0
+const out = (n: number) => (Number.isFinite(n) && n > 0 ? String(Math.round(n * 100) / 100) : '')
 
 async function load(): Promise<Rates> {
   // Hacienda da compra/venta sólo del dólar; open.er-api da un valor medio (CRC→X) de todas las demás.
@@ -15,45 +18,70 @@ async function load(): Promise<Rates> {
   return { usd, mid: e.rates }
 }
 
+const input = 'min-h-12 w-full rounded-lg border border-slate-300 bg-transparent px-3 text-lg dark:border-slate-600'
+
 export default function ExchangeRate() {
   const [rates, setRates] = useState<Rates | null>(null)
   const [error, setError] = useState(false)
   const [code, setCode] = useState(() => localStorage.getItem('fx:currency') ?? 'USD')
+  const [mode, setMode] = useState<Mode>('venta')
+  // Se guarda sólo lo que el usuario escribió y en qué campo; el otro se calcula.
+  const [edit, setEdit] = useState<{ side: 'fx' | 'crc'; text: string }>({ side: 'fx', text: '' })
 
   useEffect(() => { load().then(setRates).catch(() => setError(true)) }, [])
 
   const choose = (c: string) => { setCode(c); localStorage.setItem('fx:currency', c) }
   const options = rates ? Object.keys(rates.mid).filter((c) => c !== 'CRC').sort((a, b) => names.of(a)!.localeCompare(names.of(b)!, 'es')) : []
-  const mid = rates?.mid[code] ? 1 / rates.mid[code] : undefined
   const bank = code === 'USD' ? rates?.usd : undefined
+  const rate = bank ? bank[mode] : rates?.mid[code] ? 1 / rates.mid[code] : undefined
+
+  const n = parse(edit.text)
+  const fxText = edit.side === 'fx' ? edit.text : rate ? out(n / rate) : ''
+  const crcText = edit.side === 'crc' ? edit.text : rate ? out(n * rate) : ''
+
+  const tile = (m: Mode, label: string, hint: string) => (
+    <button key={m} onClick={() => setMode(m)} aria-pressed={mode === m}
+      className={`min-h-16 flex-1 rounded-xl border p-3 text-left ${mode === m ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950' : 'border-slate-200 dark:border-slate-700'}`}>
+      <span className="block text-xs text-slate-500">{label} · {hint}</span>
+      <span className="block text-xl font-semibold">{crc(bank![m])}</span>
+    </button>
+  )
 
   return (
-    <section className="rounded-xl border border-slate-200 p-4 dark:border-slate-700">
-      <div className="mb-2 flex items-center justify-between gap-2">
+    <section className="space-y-3 rounded-xl border border-slate-200 p-4 dark:border-slate-700">
+      <div className="flex items-center justify-between gap-2">
         <h2 className="font-semibold">Tipo de cambio</h2>
-        <select value={code} onChange={(e) => choose(e.target.value)} disabled={!rates}
-          className="min-h-11 max-w-[60%] rounded-lg border border-slate-300 bg-transparent px-2 text-sm dark:border-slate-600">
+        <select value={code} onChange={(e) => choose(e.target.value)} disabled={!rates} aria-label="Moneda"
+          className="min-h-11 max-w-[65%] rounded-lg border border-slate-300 bg-transparent px-2 text-sm dark:border-slate-600">
           {!rates && <option>{code}</option>}
           {options.map((c) => <option key={c} value={c} className="text-slate-900">{c} · {names.of(c)}</option>)}
         </select>
       </div>
+
       {error && <p className="text-sm text-rose-600">No se pudo cargar (¿sin internet?).</p>}
       {!rates && !error && <p className="text-sm text-slate-500">Cargando…</p>}
+
       {bank && (
-        <>
-          <div className="flex justify-between text-sm"><span className="text-slate-500">Compra</span><span>{crc(bank.compra)}</span></div>
-          <div className="flex justify-between text-sm"><span className="text-slate-500">Venta</span><span>{crc(bank.venta)}</span></div>
-          <p className="mt-2 text-xs text-slate-500">
-            Referencia BCCR/Hacienda ({bank.fecha}). Si <b>tú compras</b> dólares (o pagas algo en USD con colones), aplica la <b>venta</b>; si los vendes, la <b>compra</b>.
-          </p>
-        </>
+        <div className="flex gap-2">
+          {tile('venta', 'Venta', 'si tú compras')}
+          {tile('compra', 'Compra', 'si tú vendes')}
+        </div>
       )}
-      {!bank && mid && (
-        <>
-          <div className="flex justify-between text-sm"><span className="text-slate-500">1 {code}</span><span>{crc(mid)}</span></div>
-          <p className="mt-2 text-xs text-slate-500">Valor medio de referencia: no hay compra/venta oficial para esta moneda; tu banco o casa de cambio aplicará un margen.</p>
-        </>
+      {!bank && rate && <p className="text-sm text-slate-500">1 {code} = <span className="text-base font-semibold text-slate-900 dark:text-slate-100">{crc(rate)}</span></p>}
+
+      {rate && (
+        <div className="grid grid-cols-2 gap-2">
+          <label className="text-xs text-slate-500">{code}
+            <input inputMode="decimal" placeholder="0" value={fxText} onChange={(e) => setEdit({ side: 'fx', text: e.target.value })} className={input} />
+          </label>
+          <label className="text-xs text-slate-500">CRC (colones)
+            <input inputMode="decimal" placeholder="0" value={crcText} onChange={(e) => setEdit({ side: 'crc', text: e.target.value })} className={input} />
+          </label>
+        </div>
       )}
+
+      {bank && <p className="text-xs text-slate-500">Referencia BCCR/Hacienda ({bank.fecha}). Para pagar algo en dólares usa <b>Venta</b>; para recibir dólares, <b>Compra</b>.</p>}
+      {!bank && rate && <p className="text-xs text-slate-500">Valor medio de referencia: no hay compra/venta oficial para esta moneda; tu banco o casa de cambio aplicará un margen.</p>}
     </section>
   )
 }
