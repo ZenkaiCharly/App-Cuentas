@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import BackupSheet from '../components/BackupSheet'
+import ExchangeRate from '../components/ExchangeRate'
 import InitialBalance from '../components/InitialBalance'
 import { db } from '../db/db'
 import type { Category, Currency } from '../db/types'
@@ -78,6 +79,8 @@ export default function Home({ categories }: { categories: Category[] }) {
           </section>
         )
       })}
+
+      <ExchangeRate />
 
       <section className={card}>
         <h2 className="mb-2 font-semibold">Próximos pagos (30 días)</h2>
